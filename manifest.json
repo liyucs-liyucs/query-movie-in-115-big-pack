@@ -1,0 +1,24 @@
+{
+  "version": "v20261211-173112",
+  "exported_at": "2026-12-11 17:31:12",
+  "packages": 108,
+  "files": 1741137,
+  "dirs": 52132,
+  "meta": "meta-v20261211-173112.json",
+  "meta_size": 22620,
+  "parts": [
+    "data-v20261211-173112-0.json",
+    "data-v20261211-173112-1.json",
+    "data-v20261211-173112-2.json",
+    "data-v20261211-173112-3.json"
+  ],
+  "part_sizes": [
+    72549573,
+    73066338,
+    73303224,
+    34074350
+  ],
+  "gzip_total": 47398950,
+  "data_bytes": 253016112,
+  "userscript_version": "0.10"
+}
