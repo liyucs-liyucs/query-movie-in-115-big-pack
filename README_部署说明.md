@@ -1,5 +1,10 @@
 # 115 电影大包查询 — GitHub Pages 版部署说明
 
+> **已部署上线（2026-12-14）**
+> 仓库：https://github.com/liyucs-liyucs/query-movie-in-115-big-pack
+> 访问地址：**https://liyucs-liyucs.github.io/query-movie-in-115-big-pack/**
+> 数据版本 v20261211-173112，国内可直连（无需梯子），状态 built。
+
 ## 这是什么
 
 把查询站搬到 GitHub Pages 静态托管的完整文件包。GitHub Pages 是真正的静态托管，站点只要仓库在就一直在，不存在"应用发布态被平台清除"导致链接失效的问题。
