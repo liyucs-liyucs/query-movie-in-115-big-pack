@@ -188,7 +188,7 @@ button.ghost{background:#f3f4f6;color:#374151;border:1px solid #d1d5db}
   </div>
   <div style="text-align:center;margin-top:18px;font-size:12px"><a href="install.html" data-rel="install.html" style="color:#2563eb;text-decoration:none" title="首次使用？按引导装好油猴扩展和脚本">首次使用？点这里安装油猴脚本 →</a><div style="color:#6b7280;margin-top:4px">为直达大包内部目录转存用，只需要大包的URL可不安装</div></div>
   <div class="copyright">
-    数据版本 v20261211-173112 · 导出于 2026-12-11 17:31:12 · 108 个大包 / 52,132 个作品目录 / 1,741,137 个文件<br>
+    离线版 v1.01a · 数据版本 v20261211-173112 · 导出于 2026-12-11 17:31:12 · 108 个大包 / 52,132 个作品目录 / 1,741,137 个文件<br>
     仅提供查询功能（转存 / 在115中打开需安装油猴脚本）
   </div>
   <div style="text-align:center;margin-top:6px;font-size:12px"><a class="toolbanner" href="https://liyucs-liyucs.github.io/magnet-search/" target="_blank" rel="noopener"><span class="tb-badge">搜</span>磁力、115、ED2K查找工具<span class="tb-go">→</span></a></div>
@@ -341,6 +341,7 @@ async function loadData(){
   for(var s=0;s<mf.parts.length;s++)sizeMap[mf.parts[s]]=Number(mf.part_sizes[s]||0);
   var totalBytes=0;for(var s=0;s<keys.length;s++)totalBytes+=sizeMap[keys[s]]||0;
   var gzipMB=Math.round((Number(mf.gzip_total||0))/1024/1024);
+  var cdnBase=mf.cdn_base||('https://cdn.jsdelivr.net/gh/'+mf.repo+'@main/');
 
   /* 缓存全命中：零下载 */
   var allHit=false;
@@ -367,30 +368,34 @@ async function loadData(){
       return {pkgs:pkgs,groups:groups};
     }catch(pe){
       setLoad(8,'本地缓存异常，正在重新下载…');
-      try{await caches.delete(cacheName)}catch(e){}
-      try{cache=await caches.open(cacheName)}catch(e){}
+      allHit=false;
     }
   }
 
-  /* 未命中：删旧版本缓存后逐片下载并写入 Cache API */
-  try{
-    var names=await caches.keys();
-    for(var i=0;i<names.length;i++)
-      if(names[i].indexOf(CACHE_PREFIX)===0&&names[i]!==cacheName)await caches.delete(names[i]);
-  }catch(e){}
-  setLoad(5,'正在下载新版本（'+keys.length+' 个文件，压缩后约 '+gzipMB+'MB），请稍候…');
+  /* 未全命中：清掉同名缓存里的旧分片（分片方案可能已变），重建 */
+  try{await caches.delete(cacheName)}catch(e){}
+  try{cache=await caches.open(cacheName)}catch(e){}
+  setLoad(5,'正在下载新版本（'+keys.length+' 片，压缩后约 '+gzipMB+'MB），请稍候…');
 
   var pkgs=null,groups=[],doneBytes=0;
-  for(var i=0;i<keys.length;i++){
-    var key=keys[i];
-    var txt=await downloadPart(key,cache,key,i+1,keys.length,doneBytes,totalBytes,sizeMap[key]);
-    doneBytes+=sizeMap[key]||0;
-    if(key===mf.meta){pkgs=JSON.parse(txt).pkgs;}
-    else{
-      var arr=JSON.parse(txt);
-      for(var j=0;j<arr.length;j++)groups.push(arr[j]);
-    }
-    txt=null;
+  function absorb(key,text){
+    if(key===mf.meta){pkgs=JSON.parse(text).pkgs}
+    else{var arr=JSON.parse(text);for(var j=0;j<arr.length;j++)groups.push(arr[j])}
+  }
+  /* ① 优先 jsDelivr CDN（Cloudflare 国内节点，远快于 github.io 直连） */
+  var cdnOK=false;
+  try{
+    setLoad(6,'从 CDN 下载（'+keys.length+' 片）…');
+    await fetchAll(keys,sizeMap,totalBytes,cdnBase,true,cache,absorb,0);
+    cdnOK=true;
+  }catch(e){
+    console.warn('CDN 下载失败，回退 github.io：',e.message);
+    pkgs=null;groups=[];
+  }
+  /* ② 回退 github.io 同源分片（CDN 不可用/被墙时，慢但稳） */
+  if(!cdnOK){
+    setLoad(7,'CDN 不可用，改用本站下载…');
+    await fetchAll(keys,sizeMap,totalBytes,'',false,cache,absorb,0);
   }
   setLoad(98,'正在整理索引，请稍候…');
   await new Promise(function(res){setTimeout(res,30)});
@@ -398,49 +403,59 @@ async function loadData(){
   setLoad(100,'数据加载完成 ✓');
   return {pkgs:pkgs,groups:groups};
 }
-/* 单片下载：流式反馈进度 + 失败重试；原始响应克隆交给 Cache API，不占 JS 堆
-   注意：GitHub Pages 等服务器开启 gzip，content-length 是「压缩后」字节数，
-   而 fetch 流读取的是「解压后」字节（浏览器自动解压），两者必然不等。
-   完整性校验一律用 manifest 里记录的原始大小 expectBytes，不用 content-length。 */
-async function downloadPart(url,cache,cacheKey,idx,cnt,doneBytes,totalBytes,expectBytes){
+
+/* 受控并发（3 片）下载全部分片：每片下载后立即交给 onOne 解析释放，控制内存峰值。
+   base=CDN 前缀（空串则同源相对路径）；缓存写纯文本 Response 避免 gzip 头二次解压。 */
+async function fetchAll(keys,sizeMap,totalBytes,base,cdn,cache,onOne,doneBase){
+  var doneBytes=doneBase||0, batch=3;
+  for(var b=0;b<keys.length;b+=batch){
+    var slice=keys.slice(b,b+batch);
+    var localGot={};for(var q=0;q<slice.length;q++)localGot[slice[q]]=0;
+    var jobs=slice.map(function(key,idx){
+      var url=cdn?(base+key):key;
+      return downloadPart(url,cache,key,sizeMap[key],function(got){
+        localGot[key]=got;
+        var sub=0;for(var kk in localGot)sub+=localGot[kk];
+        var pct=Math.min(95,5+Math.round(((doneBytes+sub)/totalBytes)*88));
+        setLoad(pct,'正在'+(cdn?'CDN ':'')+'下载分片（'+(b+idx+1)+'/'+keys.length+'）…');
+      }).then(function(text){return {key:key,text:text}});
+    });
+    var results=await Promise.all(jobs);
+    for(var r of results){onOne(r.key,r.text);doneBytes+=sizeMap[r.key]||0}
+  }
+}
+
+/* 单片下载：流式进度 + 失败重试。
+   完整性用原始字节 expectBytes 校验——gzip 下 content-length 是压缩值，绝不可用。
+   缓存写纯文本 Response，避免 content-encoding:gzip 头导致二次解压。 */
+async function downloadPart(url,cache,cacheKey,expectBytes,onProgress){
   var lastErr=null;
   for(var attempt=1;attempt<=3;attempt++){
     try{
       var r=await fetch(url,{cache:'default'});
-      if(!r.ok)throw new Error('分片 '+url+' 加载失败 HTTP '+r.status);
-      if(cache){try{cache.put(cacheKey,r.clone())}catch(e){}}
-      /* 用清单里的原始大小作校验基准（解压后字节数），不读 content-length */
-      var total=Number(expectBytes||0);
+      if(!r.ok)throw new Error('分片 HTTP '+r.status+' '+url);
       if(!r.body||!r.body.getReader){
-        var t=await r.text();
-        if(t.length<20)throw new Error('分片内容异常');
-        return t;
+        var t0=await r.text();if(t0.length<20)throw new Error('分片内容异常');
+        if(cache){try{await cache.put(cacheKey,new Response(t0))}catch(e){}}
+        return t0;
       }
       var reader=r.body.getReader(),chunks=[],received=0;
       for(;;){
         var it=await reader.read();if(it.done)break;
         chunks.push(it.value);received+=it.value.length;
-        var base=5+Math.round((doneBytes/totalBytes)*88);
-        var span=Math.round(88/cnt);
-        var frac=total?Math.min(1,received/total):0;
-        setLoad(Math.min(95,base+Math.round(frac*span)),
-          '正在下载分片 '+idx+'/'+cnt+'（'+fmtSize(received)+' / '+fmtSize(total||received)+'）');
+        if(onProgress)onProgress(received);
       }
-      if(total>0&&received!==total)throw new Error('分片下载不完整');
-      setLoad(Math.min(96,5+Math.round(((doneBytes+received)/totalBytes)*88)),'正在解码分片 '+idx+'/'+cnt+'…');
-      await new Promise(function(res){setTimeout(res,10)});
+      if(expectBytes>0&&received!==expectBytes)throw new Error('分片下载不完整');
       var bytes=new Uint8Array(received),off=0;
       for(var i=0;i<chunks.length;i++){bytes.set(chunks[i],off);off+=chunks[i].length}
       chunks.length=0;
       var text=new TextDecoder('utf-8').decode(bytes);bytes=null;
       if(text.length<20)throw new Error('分片内容异常');
+      if(cache){try{await cache.put(cacheKey,new Response(text))}catch(e){}}
       return text;
     }catch(e){
       lastErr=e;
-      if(attempt<3){
-        setLoad(6,'分片下载失败，正在重试（'+attempt+'/3）…');
-        await new Promise(function(res){setTimeout(res,700*attempt)});
-      }
+      if(attempt<3){await new Promise(function(res){setTimeout(res,600*attempt)})}
     }
   }
   throw lastErr||new Error('分片下载失败');

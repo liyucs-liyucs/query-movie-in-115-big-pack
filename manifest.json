@@ -10,15 +10,39 @@
     "data-v20261211-173112-0.json",
     "data-v20261211-173112-1.json",
     "data-v20261211-173112-2.json",
-    "data-v20261211-173112-3.json"
+    "data-v20261211-173112-3.json",
+    "data-v20261211-173112-4.json",
+    "data-v20261211-173112-5.json",
+    "data-v20261211-173112-6.json",
+    "data-v20261211-173112-7.json",
+    "data-v20261211-173112-8.json",
+    "data-v20261211-173112-9.json",
+    "data-v20261211-173112-10.json",
+    "data-v20261211-173112-11.json",
+    "data-v20261211-173112-12.json",
+    "data-v20261211-173112-13.json",
+    "data-v20261211-173112-14.json"
   ],
   "part_sizes": [
-    72549573,
-    73066338,
-    73303224,
-    34074350
+    17445337,
+    17880764,
+    18739285,
+    18484190,
+    18596773,
+    15444022,
+    18686208,
+    18879498,
+    18718871,
+    15430055,
+    17802336,
+    18578697,
+    18137176,
+    18875193,
+    1295091
   ],
   "gzip_total": 47398950,
   "data_bytes": 253016112,
-  "userscript_version": "0.10"
+  "userscript_version": "0.10",
+  "repo": "liyucs-liyucs/query-movie-in-115-big-pack",
+  "cdn_base": "https://cdn.jsdelivr.net/gh/liyucs-liyucs/query-movie-in-115-big-pack@main/"
 }
